@@ -1,0 +1,8 @@
+requests
+beautifulsoup4
+ddgs
+openpyxl
+pandas
+pydantic
+anthropic
+urllib3

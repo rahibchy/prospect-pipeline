@@ -1,0 +1,68 @@
+# TechGarlic Prospector settings.
+# Edit this file to change what the pipeline looks for, then run run.bat (or: python run.py).
+# Nothing else needs to exist: the pipeline starts from this file alone.
+
+[target]
+name = "Bangladesh brands and online businesses"
+country = "Bangladesh"
+# Two-letter code. Used to keep only people based in this country (bd.linkedin.com) and as the search region.
+country_code = "bd"
+# Main cities. A person whose LinkedIn profile has no country subdomain is kept only if it names
+# the country or one of these cities (filters out global staff of multinationals).
+cities = ["Dhaka", "Chattogram", "Chittagong", "Sylhet", "Khulna", "Rajshahi", "Gazipur", "Narayanganj", "Cumilla", "Bogura"]
+# What kinds of companies to discover through web search. Each one becomes a few searches.
+keywords = [
+    "e-commerce", "online shop", "fintech", "mobile financial service", "internet service provider",
+    "edtech", "FMCG", "consumer electronics", "fashion brand", "food and beverage brand",
+    "food delivery", "travel agency", "healthcare", "bank", "telecom operator", "real estate developer",
+]
+# Companies whose name or description contains any of these words are left out.
+exclude_keywords = ["garments", "garment", "apparel manufacturer", "textile mill", "knitwear", "sweater factory"]
+
+[sources]
+# Where companies come from. Any mix works; "search" alone needs no prior data at all.
+search = true            # web search for each keyword above (any country)
+ecab = true              # e-CAB member directory: Bangladesh e-commerce association (about 3,000 members)
+basis = true             # BASIS member directory: Bangladesh software and IT association (about 2,900 members)
+# Optional extra files to import (CSV or XLSX with a company name column, and website if available).
+import_files = []
+# Re-read a source after this many days.
+refresh_days = 30
+
+[search]
+# "free" needs no key but is slower and is sometimes throttled (the pipeline waits and retries).
+# "serper" (serper.dev) or "brave" (brave.com/search/api) are faster and reliable; paste a key below.
+provider = "free"
+serper_api_key = ""
+brave_api_key = ""
+
+[contacts]
+# Marketing decision-makers to look for. A person must have one of these in their job title.
+role_words = ["marketing", "brand", "growth", "communication", "communications", "public relations",
+              "digital", "advertising", "promotion", "media", "cmo", "content", "campaign", "pr"]
+# Find people for the top N companies by score each run (about 2-3 searches per company).
+max_companies = 300
+# Keep at most this many people per company.
+per_company = 5
+# Look again after this many days.
+refresh_days = 60
+
+[ranking]
+# Optional: Claude judges fit for the top N companies. Needs an Anthropic API key here
+# or in the ANTHROPIC_API_KEY environment variable. Leave the key empty to skip this step.
+anthropic_api_key = ""
+judge_top_n = 100
+products = """
+CX platform: an omnichannel customer experience platform (team inbox) that brings customer messages from Facebook, WhatsApp, Instagram,
+email and web chat into one place, so a support or sales team can answer queries together.
+Good fit: businesses with many customer queries (e-commerce, delivery, travel, banks, ISPs, apps).
+
+Social listening tool: a social listening and market intelligence tool that tracks what people say
+about brands online. Good fit: consumer brands with an active marketing team and a social media presence.
+"""
+
+[storage]
+# Leave empty to keep the working database outside OneDrive (in %LOCALAPPDATA%\TechGarlic Prospector),
+# because OneDrive can lock a database while it syncs. The results you read go to output_folder.
+database = ""
+output_folder = "output"

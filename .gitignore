@@ -1,0 +1,19 @@
+# Data, results and logs never go to git
+00_RAW/
+01_CLEAN/
+02_REVIEW/
+output/
+logs/
+*.csv
+*.xlsx
+*.xls
+*.db
+*.lock
+Enricher/enrich_log.txt
+Enricher/_backup_*/
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
