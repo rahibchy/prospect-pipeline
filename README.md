@@ -1,21 +1,28 @@
-# Prospect Pipeline (TechGarlic Prospector)
+# Prospect Pipeline
+
+[![Tests](https://github.com/rahibchy/prospect-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/rahibchy/prospect-pipeline/actions/workflows/tests.yml)
 
 A B2B prospecting pipeline built at TechGarlic for two products: an omnichannel customer experience (CX) platform and a social listening and market intelligence tool. You describe the companies you want in `target.toml`. The pipeline finds them, checks their websites for buying signals, ranks them for each product, and finds their marketing decision-makers from public search results. It starts from that one settings file and needs no existing data.
+
+| | |
+|---|---|
+| **Problem** | Business development for two B2B products needed a target list of companies and the right people to contact, with no existing data to start from. |
+| **My role** | Designed and built the pipeline end to end: sources, scoring signals, contact rules, accuracy checks and the outreach sheet. |
+| **Outcome** | 2,500 target companies, 250 of them with named points of contact, in the first week. Outreach from the list has not started yet. |
 
 This repository contains code only. Scraped company data, contact lists and results are not included.
 
 ## How it works
 
-```text
-target.toml (country, cities, industries, products)
-  -> discover   companies from web search + public member directories (e-CAB, BASIS); duplicates merged
-  -> websites   find the official site for companies found without one
-  -> evidence   visit each site: chat widgets, WhatsApp/Messenger, hotlines, apps, product pages,
-                social profiles, published company phones and emails
-  -> score      CX platform signals (customer-query volume) + social listening signals (consumer brand, social presence)
-  -> contacts   2-3 web searches per top company for marketing decision-makers on public LinkedIn results
-  -> judge      optional: Claude rates fit for each product from the collected evidence (structured output)
-  -> export     ranked Excel workbook + CRM-ready CSV
+```mermaid
+flowchart LR
+    A[target.toml<br/>country, industries,<br/>products] --> B[discover<br/>web search +<br/>member directories]
+    B --> C[websites<br/>find official site]
+    C --> D[evidence<br/>chat widgets, hotlines,<br/>apps, social, contacts]
+    D --> E[score<br/>CX signals +<br/>listening signals]
+    E --> F[contacts<br/>marketing decision-<br/>makers from search]
+    F --> G[judge<br/>optional Claude<br/>fit rating]
+    G --> H[export<br/>Excel + CRM CSV]
 ```
 
 Every step is safe to rerun: finished work is kept, searches are cached, and only new or stale work is done.
@@ -30,8 +37,17 @@ Every step is safe to rerun: finished work is kept, searches are cached, and onl
 
 ## Measured accuracy
 
-- **Against a hand-built list of 79 organisations** with known marketing contacts (`python tools/eval_contacts.py`): 84% got at least one marketing person, checked for company and country; 12 got nobody, mostly brands sold through a distributor or parent with a different name.
-- **Hand check of a real run:** of 30 randomly chosen people found for top-ranked companies, 24 (80%) were the right company and a marketing or top-executive role, 3 were wrong (similarly named companies, or a mixed-up snippet) and 3 could not be told from the snippet alone.
+- **Against a private, hand-built list of 79 organisations** with known marketing contacts (19 Nov 2026): 84% got at least one marketing person, checked for company and country; 12 got nobody, mostly brands sold through a distributor or parent with a different name. The list itself is not published; `tools/eval_contacts.py` reruns the test on any list in the same format.
+- **Hand check of a real run (22 Nov 2026):** of 30 randomly chosen people found for top-ranked companies, 24 (80%) were the right company and a marketing or top-executive role, 3 were wrong (similarly named companies, or a mixed-up snippet) and 3 could not be told from the snippet alone.
+- **Rule tests:** `pytest` runs offline tests of the name matching, phone normalisation and contact rules, using fictional companies.
+
+## Data and privacy
+
+- Reads only public information: search-engine results, public member directories and companies' own websites. It never logs into LinkedIn or any other site.
+- Directory members who chose to hide their details are respected: only their company name, website and social pages are kept.
+- For marketing contacts it keeps name, job title and the public profile link; it does not look for their personal emails or phone numbers. Other phones and emails in the output are the ones companies publish on their own websites, or that members chose to publish in a member directory.
+- No collected data is committed to this repository; results stay on the machine that runs it.
+- Anyone using the output for outreach is responsible for following local law and honouring opt-out requests.
 
 ## Output
 
@@ -40,6 +56,8 @@ Every step is safe to rerun: finished work is kept, searches are cached, and onl
 - `tools/build_prospect_list.py`: a plain outreach sheet for the sales team (one block per company, Status / Owner / Notes carried over between runs).
 
 ## Run it
+
+Requires Python 3.11 or newer.
 
 ```bash
 pip install -r requirements.txt
@@ -71,8 +89,8 @@ run.py, run.bat           runner for the current pipeline
 target.toml               settings
 prospector/               sources, search, web evidence, contacts, scoring steps, judge, export, database
 tools/                    outreach list builder, contact accuracy test
-run_pipeline.py, pipeline/, Enricher/
-                          first version, built on scraped association member lists (kept for reference;
+tests/                    offline rule tests (pytest)
+legacy/                   first version, built on scraped association member lists (kept for reference;
                           needs the original data folders, which are not in this repository)
 ```
 
