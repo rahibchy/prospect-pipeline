@@ -3,7 +3,7 @@ TechGarlic Prospector: from a target description to ranked companies with market
 
   python run.py                      # every step, in order
   python run.py discover             # only some steps (any of: discover websites evidence score contacts judge export)
-  python run.py --limit 20           # at most 20 companies per step (quick test)
+  python run.py --limit 20           # quick test: about 20 companies per source and per step
   python run.py --sources search     # only these sources this run (search, ecab, basis, files)
 
 Settings: target.toml. Every step is safe to rerun: finished work is kept, only new or stale
@@ -43,7 +43,7 @@ def take_lock(folder):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("steps", nargs="*", help=f"steps to run (default: all): {' '.join(STEPS)}")
-    ap.add_argument("--limit", type=int, default=0, help="at most N companies per step")
+    ap.add_argument("--limit", type=int, default=0, help="quick test: about N companies per source and per step")
     ap.add_argument("--sources", default="", help="comma list: search,ecab,basis,files")
     ap.add_argument("--pause", action="store_true", help="wait for Enter at the end (used by run.bat)")
     ap.add_argument("--config", default="", help="settings file (default: target.toml)")
@@ -51,6 +51,10 @@ def main():
     bad = [x for x in a.steps if x not in STEPS]
     if bad:
         ap.error(f"unknown step(s) {bad}; choose from {STEPS}")
+    a.sources = [x.strip() for x in a.sources.split(",") if x.strip()]
+    bad = [x for x in a.sources if x not in sources.ALL]
+    if bad:
+        ap.error(f"unknown source(s) {bad}; choose from {list(sources.ALL)}")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
@@ -95,10 +99,10 @@ def pipeline(a):
             if s.sources.import_files:
                 enabled.append("files")
             if a.sources:
-                enabled = [x.strip() for x in a.sources.split(",") if x.strip()]
+                enabled = a.sources
             for name in enabled:
                 log(f"=== Discover: {name}")
-                sources.ALL[name](ctx)
+                sources.ALL[name](ctx, a.limit)
         if "websites" in todo:
             log("=== Find missing websites")
             steps.find_websites(ctx, a.limit)
@@ -113,7 +117,7 @@ def pipeline(a):
             steps.find_contacts(ctx, a.limit)
         if "judge" in todo:
             log("=== Claude fit judgement (optional)")
-            judge.run(ctx)
+            judge.run(ctx, a.limit)
         if "export" in todo:
             log("=== Export")
             export.run(ctx)

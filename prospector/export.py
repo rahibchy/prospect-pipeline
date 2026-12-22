@@ -22,7 +22,7 @@ SELECT k.company_id, k.name AS Name, k.title AS Title,
        CASE k.kind WHEN 'marketing' THEN 'Marketing decision-maker' WHEN 'executive' THEN 'Top executive'
                    ELSE 'Directory listing' END AS "Contact type",
        k.seniority AS Seniority, CASE k.is_current WHEN 1 THEN 'yes' ELSE 'former?' END AS "Current role",
-       k.company_match AS "Company match", k.linkedin_url AS LinkedIn, k.email AS Email, k.phone AS Phone,
+       k.linkedin_url AS LinkedIn, k.email AS Email, k.phone AS Phone,
        k.source AS Source, k.source_url AS "Source link", k.snippet AS "Search snippet", k.rank_score, k.found_at AS Found
 FROM contacts k JOIN companies c ON c.id=k.company_id WHERE c.excluded=0
 """
@@ -48,19 +48,20 @@ def run(ctx):
     cont = pd.concat([li, cont[~has_li]], ignore_index=True)
     cont["type_order"] = cont["Contact type"].map({"Marketing decision-maker": 0, "Top executive": 1, "Directory listing": 2})
     cont = cont.sort_values(["Rank", "type_order", "rank_score"], ascending=[True, True, False])
-    cols = ["Rank", "Company", "Score", "Name", "Title", "Contact type", "Seniority", "Current role", "Company match",
+    cols = ["Rank", "Company", "Score", "Name", "Title", "Contact type", "Seniority", "Current role",
             "LinkedIn", "Email", "Phone", "Website", "Phones on website", "Emails on website", "Source", "Source link",
             "Search snippet", "Found"]
-    cont = cont[cols]
 
-    best = cont[cont["Contact type"] == "Marketing decision-maker"].groupby("Company").first()
-    comp["Best marketing contact"] = comp["Company"].map(lambda c: f"{best.loc[c, 'Name']} - {best.loc[c, 'Title']}"
-                                                         if c in best.index else "")
-    comp["Best contact LinkedIn"] = comp["Company"].map(lambda c: best.loc[c, "LinkedIn"] if c in best.index else "")
-    comp["Marketing contacts"] = comp["Company"].map(
-        cont[cont["Contact type"] == "Marketing decision-maker"].groupby("Company").size()).fillna(0).astype(int)
+    # By company id, not name: two companies can share a name.
+    marketing = cont[cont["Contact type"] == "Marketing decision-maker"].groupby("company_id")
+    best = marketing.first()
+    comp["Best marketing contact"] = comp["id"].map(lambda i: f"{best.loc[i, 'Name']} - {best.loc[i, 'Title']}"
+                                                      if i in best.index else "")
+    comp["Best contact LinkedIn"] = comp["id"].map(lambda i: best.loc[i, "LinkedIn"] if i in best.index else "")
+    comp["Marketing contacts"] = comp["id"].map(marketing.size()).fillna(0).astype(int)
     lead = ["Rank", "Company", "Score", "Best marketing contact", "Best contact LinkedIn", "Marketing contacts"]
     comp = comp[lead + [c for c in comp.columns if c not in lead and c != "id"]]
+    cont = cont[cols]
 
     total = con.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
     excluded = con.execute("SELECT COUNT(*) FROM companies WHERE excluded=1").fetchone()[0]
@@ -91,7 +92,7 @@ def run(ctx):
         comp.to_excel(w, sheet_name="Companies", index=False)
         cont.to_excel(w, sheet_name="Contacts", index=False)
         for name, widths in [("Summary", [45, 90]), ("Companies", [6, 34, 7, 45, 40, 10]),
-                             ("Contacts", [6, 30, 7, 26, 40, 22, 9, 10, 10, 40])]:
+                             ("Contacts", [6, 30, 7, 26, 40, 22, 9, 10, 40])]:
             ws = w.sheets[name]
             for i, wd in enumerate(widths):
                 ws.column_dimensions[chr(65 + i)].width = wd
@@ -106,6 +107,5 @@ def run(ctx):
     crm[["First name", "Last name", "Name", "Title", "Company", "LinkedIn", "Email", "Phone", "Website",
          "Phones on website", "Emails on website", "Contact type", "Current role", "Score"]].to_csv(
         csv_path, index=False, encoding="utf-8-sig")
-    ctx.log(f"export: {len(comp)} companies, {len(cont)} contacts -> {os.path.relpath(path, ctx.root)} and "
-            f"{os.path.relpath(csv_path, ctx.root)}")
+    ctx.log(f"export: {len(comp)} companies, {len(cont)} contacts -> {path} and {csv_path}")
     return path

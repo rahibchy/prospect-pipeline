@@ -1,5 +1,7 @@
 """
-Measures the contact finder against a hand-built prospect list with marketing contacts (hand_built_prospects.xlsx).
+Measures the contact finder against a hand-built list of companies and their known marketing contacts.
+The list is not in this repository. Give your own as an XLSX with a header row and these columns, in
+order: organisation, brand, person, role, LinkedIn link.
 
   python tools/eval_contacts.py            # all organisations
   python tools/eval_contacts.py --orgs 15  # first 15 organisations only
@@ -30,17 +32,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--orgs", type=int, default=0)
     ap.add_argument("--file", default="hand_built_prospects.xlsx")
+    ap.add_argument("--config", default="", help="settings file (default: target.toml)")
     a = ap.parse_args()
+    path = os.path.join(settings.ROOT, a.file)
+    if not os.path.exists(path):
+        ap.error(f"{path} not found; pass your own list with --file")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
 
-    s = settings.load()
+    s = settings.load(a.config or None)
     con = db.connect(s.storage.database)
     search = Search(s, con, lambda m: print("   ", m, flush=True))
 
-    ws = openpyxl.load_workbook(os.path.join(settings.ROOT, a.file)).active
+    ws = openpyxl.load_workbook(path).active
     known = {}
     for org, brand, person, role, link, *_ in list(ws.iter_rows(values_only=True))[1:]:
         org = re.split(r"\s*/\s*", (org or "").strip())[0]
@@ -62,8 +68,8 @@ def main():
         top = "; ".join(f"{p['name']} ({p['title'][:40]})" for p in people[:3])
         print(f"{'FOUND' if found else ('some ' if mk else 'none ')} | {org[:32]:32} | {len(people)} people | {status} | {top}",
               flush=True)
-    print(f"\nOrganisations: {len(orgs)}. Known contact found for {hit} ({hit * 100 // max(len(orgs), 1)}%). "
-          f"At least one marketing person found for {anyp} ({anyp * 100 // max(len(orgs), 1)}%). "
+    print(f"\nOrganisations: {len(orgs)}. Known contact found for {hit} ({hit / max(len(orgs), 1):.0%}). "
+          f"At least one marketing person found for {anyp} ({anyp / max(len(orgs), 1):.0%}). "
           f"Known people found: {total_found}/{total_known}. Searches: {search.stats}")
 
 

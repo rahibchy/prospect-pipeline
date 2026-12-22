@@ -2,102 +2,105 @@
 
 [![Tests](https://github.com/rahibchy/prospect-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/rahibchy/prospect-pipeline/actions/workflows/tests.yml)
 
-A B2B prospecting pipeline built at TechGarlic for two products: an omnichannel customer experience (CX) platform and a social listening and market intelligence tool. You describe the companies you want in `target.toml`. The pipeline finds them, checks their websites for buying signals, ranks them for each product, and finds their marketing decision-makers from public search results. It starts from that one settings file and needs no existing data.
+A Python command-line tool that builds a B2B prospect list. It finds companies, checks their websites for buying signals, ranks them by rule, and looks for their marketing decision-makers in public search results. The output is an Excel workbook and a CSV for a CRM.
 
 | | |
 |---|---|
-| **Problem** | Business development for two B2B products needed a target list of companies and the right people to contact, with no existing data to start from. |
-| **My role** | Designed and built the pipeline end to end: sources, scoring signals, contact rules, accuracy checks and the outreach sheet. |
-| **Outcome** | 2,500 target companies, 250 of them with named points of contact, in the first week. Outreach from the list has not started yet. |
+| **Problem** | TechGarlic needed companies to contact for two B2B products: an omnichannel customer experience (CX) platform and a social listening and market intelligence tool. |
+| **Role** | Designed and built it: sources, scoring signals, contact rules and the outreach sheet. |
+| **Outcome** | The run of 19 November 2026 ranked 5,468 company records. The outreach list built from it on 22 November holds the top 300, and 225 of those have at least one named contact. |
 
-This repository contains code only. Scraped company data, contact lists and results are not included.
+This repository holds code only. Collected data and results are not included.
+
+![Outreach list with fictional sample data](docs/sample-outreach-list.png)
+
+*The outreach list, with fictional sample data. The real sheet also has Email, Phone, Status, Owner and Notes columns.*
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[target.toml<br/>country, industries,<br/>products] --> B[discover<br/>web search +<br/>member directories]
-    B --> C[websites<br/>find official site]
-    C --> D[evidence<br/>chat widgets, hotlines,<br/>apps, social, contacts]
-    D --> E[score<br/>CX signals +<br/>listening signals]
-    E --> F[contacts<br/>marketing decision-<br/>makers from search]
-    F --> G[judge<br/>optional Claude<br/>fit rating]
-    G --> H[export<br/>Excel + CRM CSV]
+    A[target.toml] --> B[discover]
+    B --> C[websites]
+    C --> D[evidence]
+    D --> E[score]
+    E --> F[contacts]
+    F --> G[judge<br/>optional]
+    G --> H[export]
 ```
 
-Every step is safe to rerun: finished work is kept, searches are cached, and only new or stale work is done.
+| Step | What it does |
+|---|---|
+| discover | Finds companies by web search, in the public e-CAB and BASIS member directories (Bangladesh), and in any CSV or XLSX files you list. Merges the same company across sources by website, then by name. |
+| websites | Searches for the official site of companies found without one. |
+| evidence | Reads the homepage, contact page and sitemap. Records chat tools, hotlines, app links, social profiles, product pages, and published phones and emails. |
+| score | Adds up fixed points for each product and keeps the reasons. Drops companies that match your exclusion words. |
+| contacts | Searches for marketing staff at the top companies. Keeps a person only if the search result ties them to the company and the country, and their title is a marketing or top executive role. |
+| judge | With an Anthropic API key, asks Claude for a fit rating and a short reason. Skipped without a key. |
+| export | Writes the Excel workbook and the CRM file. |
 
-## Design choices
-
-- **Evidence, not guesses.** Each score comes with the reasons behind it (for example "chat widget", "hotline", "consumer brand signals"), so a salesperson can see why a company ranks where it does.
-- **Strict contact rules.** A person is kept only if the company appears in their job title or snippet (not just in their own name), they are in the target country (country LinkedIn subdomain or a listed city), and their title has a marketing word or they are a top executive. Former staff are marked and ranked last.
-- **Public information only.** It reads what search engines show; it never logs into LinkedIn or scrapes it. Directory members who chose to hide their details are respected.
-- **Resilient free search.** The free search mode detects when an engine blocks it (an empty answer is only trusted after a test query succeeds), starts a fresh session, pauses and retries. Serper or Brave API keys are supported for speed.
-- **LLM as an optional second opinion.** The rule-based score always works; the Claude judge only adds a fit rating and a one-line reason for the top companies.
-
-## Measured accuracy
-
-- **Against a private, hand-built list of 79 organisations** with known marketing contacts (19 Nov 2026): 84% got at least one marketing person, checked for company and country; 12 got nobody, mostly brands sold through a distributor or parent with a different name. The list itself is not published; `tools/eval_contacts.py` reruns the test on any list in the same format.
-- **Hand check of a real run (22 Nov 2026):** of 30 randomly chosen people found for top-ranked companies, 24 (80%) were the right company and a marketing or top-executive role, 3 were wrong (similarly named companies, or a mixed-up snippet) and 3 could not be told from the snippet alone.
-- **Rule tests:** `pytest` runs offline tests of the name matching, phone normalisation and contact rules, using fictional companies.
-
-## Data and privacy
-
-- Reads only public information: search-engine results, public member directories and companies' own websites. It never logs into LinkedIn or any other site.
-- Directory members who chose to hide their details are respected: only their company name, website and social pages are kept.
-- For marketing contacts it keeps name, job title and the public profile link; it does not look for their personal emails or phone numbers. Other phones and emails in the output are the ones companies publish on their own websites, or that members chose to publish in a member directory.
-- No collected data is committed to this repository; results stay on the machine that runs it.
-- Anyone using the output for outreach is responsible for following local law and honouring opt-out requests.
-
-## Output
-
-- `output/PROSPECTS_<date>.xlsx`: Summary, Companies (ranked, with best marketing contact, evidence, company phones and emails) and Contacts (one row per person).
-- `output/CONTACTS_<date>.csv`: the same people, ready to import into a CRM.
-- `tools/build_prospect_list.py`: a plain outreach sheet for the sales team (one block per company, Status / Owner / Notes carried over between runs).
+Finished work is saved in SQLite, so a stopped run continues where it left off.
 
 ## Run it
 
-Requires Python 3.11 or newer.
+Requires Python 3.11 or newer. No API key is needed.
 
 ```bash
+git clone https://github.com/rahibchy/prospect-pipeline.git
+cd prospect-pipeline
 pip install -r requirements.txt
-python run.py                      # every step
-python run.py --limit 20           # quick test: at most 20 companies per step
-python run.py contacts export      # only some steps
-python run.py --sources search     # web search only, no directories
+python run.py --sources search --limit 3     # quick test, a few minutes
 ```
 
-On Windows you can double-click `run.bat`. Settings are in `target.toml`:
+Results are written to `output/`. Other commands:
 
-| Section | What it changes |
+```bash
+python run.py                                # full run, takes hours on free search
+python run.py contacts export                # only some steps
+python tools/build_prospect_list.py          # outreach list from the latest results
+pytest                                       # offline tests
+```
+
+On Windows, `run.bat` does a full run. Everything you can change is in `target.toml`, with a comment on each setting: country, industries, sources, search provider, job titles, product descriptions and storage.
+
+## What was measured
+
+| Check | Result |
 |---|---|
-| `[target]` | Country, cities, industry keywords, exclusions |
-| `[sources]` | Web search, e-CAB, BASIS, extra CSV/XLSX files |
-| `[search]` | `free` (default) or a Serper / Brave API key |
-| `[contacts]` | Job-title words, how many companies and people per company |
-| `[ranking]` | Optional Anthropic API key, how many companies to judge, and the product descriptions Claude judges against |
-| `[storage]` | Database location (outside OneDrive by default) and output folder |
+| Full run, 19 Nov 2026 | 5,468 company records: 5,375 from the two directories only, 93 found or also found by web search. Stopped after searching 223 of the top 300 companies for contacts. |
+| People found by web search in that run | 198 people at 111 companies: 107 in marketing roles, 91 top executives. |
+| Contact finder on a private, hand-built list of 79 organisations, 19 Nov 2026 | At least one marketing person returned for 67 (85%). It found 22 of the 95 people already on the list. The rules were adjusted using the same list, so expect lower results elsewhere. |
 
-## Tech stack
+The 225 companies with a named contact include owners and representatives listed in the directories, not only marketing staff.
 
-Python, SQLite, requests, BeautifulSoup, ddgs (multi-engine web search), pandas, openpyxl, Anthropic API with Pydantic structured output.
+## Privacy
 
-## Project structure
-
-```text
-run.py, run.bat           runner for the current pipeline
-target.toml               settings
-prospector/               sources, search, web evidence, contacts, scoring steps, judge, export, database
-tools/                    outreach list builder, contact accuracy test
-tests/                    offline rule tests (pytest)
-legacy/                   first version, built on scraped association member lists (kept for reference;
-                          needs the original data folders, which are not in this repository)
-```
+- It reads search results, public member directories and company websites. It does not log in to any site or open LinkedIn pages.
+- For people found by search it stores the name, job title, profile link and search snippet.
+- For directory members it stores the owner or representative where the directory lists one, with the phone and email shown. The outreach list joins these to a search result when the names match.
+- For e-CAB members who hide their details, it takes only the company name, website and social links from the directory. BASIS mobile numbers marked hidden are left out.
+- If you turn on the judge step, company details and contact job titles are sent to Anthropic. Contact names are not.
+- Raw search results are cached in the local database, including people the rules rejected.
+- Results stay on your machine. You are responsible for local law and opt-out requests when you use them.
 
 ## Limitations
 
-- Contacts come from search snippets, which can be months old; open the profile before reaching out.
-- Small companies found only through web search often have no findable marketing person; their published company phone and email are the way in.
-- The Serper and Brave adapters and the Claude judge step have not yet been run against live keys; start with `--limit 5`.
+- Search snippets can be out of date. Open the profile before you contact anyone.
+- Free search is slow and search engines sometimes block it. The tool pauses, retries and leaves the rest for the next run.
+- The e-CAB directory returned no owner or representative names for the 60 members sampled on 22 December 2026, so a new run will find fewer named contacts than the November one.
+- The Claude judge and the Serper and Brave search options have not been run with live keys.
+- Phone formats, hotline patterns and both directories are specific to Bangladesh. Other countries work through web search only.
+- The scoring rules are written in code for the two products above. They have not been checked against sales results.
+- Website checks use a browser user agent, do not apply `robots.txt` rules, and accept invalid certificates.
 
-Built by Rahib Mabsur Chowdhury.
+## Structure
+
+```text
+run.py, run.bat    runner
+target.toml        settings
+prospector/        sources, search, website evidence, scoring, contacts, judge, export, database
+tools/             outreach list builder, contact finder evaluation
+tests/             offline tests with fictional data
+```
+
+Built by Rahib Mabsur Chowdhury at TechGarlic.

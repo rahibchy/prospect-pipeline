@@ -18,6 +18,7 @@ def load(path=None):
     if not s.storage.database:
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         s.storage.database = os.path.join(base, "TechGarlic Prospector", "prospects.db")
+    s.storage.database = os.path.join(ROOT, s.storage.database)      # an absolute path stays as it is
     os.makedirs(os.path.dirname(s.storage.database), exist_ok=True)
     out = s.storage.output_folder
     s.storage.output_folder = out if os.path.isabs(out) else os.path.join(ROOT, out)

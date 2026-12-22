@@ -26,7 +26,7 @@ def find_websites(ctx, limit=0):
             d = names.domain_of(res["url"])
             label = d.split(".")[0].replace("-", "")
             name_match = tokens and any(t in label or label in t for t in tokens if len(label) >= 3)
-            # A partial name match ("recursion" for Recursion FinTech) must also look local:
+            # A partial name match ("acme" for Acme FinTech) must also look local:
             # a country domain, or the country named in the result. A full match stands on its own.
             local = d.endswith(f".{cc}") or country in f"{res['title']} {res['snippet']}".lower()
             exact = label == norm.replace(" ", "")

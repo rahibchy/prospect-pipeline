@@ -23,7 +23,6 @@ SENIORITY = [
 ]
 EXECUTIVE = re.compile(r"\b(ceo|founder|co-founder|managing director|md|owner|chairman|proprietor|country manager|"
                        r"country lead|chief executive|director)\b", re.I)
-FORMER = re.compile(r"\b(ex|former|formerly|previously|retired)\b[\s-]*", re.I)
 COUNTRY_SUBDOMAINS = re.compile(r"^([a-z]{2})\.linkedin\.com$")
 ROLE_GAP = (r"(?:head|of|the|and|marketing|brand|brands|manager|management|senior|sr|junior|lead|director|executive|"
             r"officer|assistant|asst|deputy|general|gm|agm|dgm|sales|digital|product|communications?|growth|chief|"
@@ -39,7 +38,8 @@ def _norm(text):
 
 
 def seniority(headline):
-    h = headline.lower()
+    # "Deputy General Manager" must not count as "General Manager".
+    h = re.sub(r"\b(deputy|assistant|asst\.?)\s+general manager\b", "agm", headline.lower())
     for level, pat in SENIORITY:
         if re.search(pat, h):
             # "Deputy/Assistant Manager" must not count as "Manager".
@@ -56,7 +56,7 @@ def parse_result(r):
     if not m:
         return None
     profile = f"https://{(m.group(1) or 'www.').lower()}linkedin.com/in/{m.group(2).lower()}"
-    # Bing titles sometimes run into the next result ("...LinkedInAbrar Hasnain - ..."): cut at "LinkedIn".
+    # Bing titles sometimes run into the next result ("...LinkedInJane Doe - ..."): cut at "LinkedIn".
     title = re.split(r"\s*[|\-–]?\s*LinkedIn", r.get("title", ""))[0]
     parts = [p.strip(" |-–") for p in re.split(r"\s+[-–|]\s+|\s+-\s*\||\|\s+", title)]
     parts = [p for p in parts if p]
@@ -91,7 +91,6 @@ def judge_person(company_name, name, headline, snippet, profile, settings):
     hit_head = any(f" {v} " in head_n for v in variants)
     if not (hit_head or at_pattern(snippet)):
         return None
-    strong = True
 
     # Country: a country LinkedIn subdomain (bd.linkedin.com) settles it. A plain www profile must
     # name the country or one of its cities, otherwise multinationals return their global staff.
@@ -104,20 +103,20 @@ def judge_person(company_name, name, headline, snippet, profile, settings):
     if not sub and not named_here:
         return None
 
-    # A headline naming another country ("Head of Marketing @ Hisense UK") is someone abroad.
+    # A headline naming another country ("Head of Marketing @ Acme UK") is someone abroad.
     if FOREIGN.search(headline) and not re.search(rf"\b{re.escape(settings.target.country)}\b", headline, re.I):
         return None
 
     # The marketing role must be in the job title itself; a role word elsewhere in the snippet
     # (e.g. a territory sales manager whose page mentions "trade marketing") does not count.
     words = settings.contacts.role_words
-    # Remove the company's own name first, so "Territory Manager at Trust Axiata Digital"
+    # Remove the company's own name first, so "Territory Manager at Acme Digital"
     # does not count as a "digital" role.
     title_only = head_n
     for v in sorted(variants, key=len, reverse=True):
         title_only = title_only.replace(f" {_norm(v).strip()} ", " ")
     long_name = _norm(company_name).strip()
-    for n_ in range(len(long_name.split()), 0, -1):          # truncated names: "Trust Axiata Digita"
+    for n_ in range(len(long_name.split()), 0, -1):          # truncated names: "Acme Digita"
         title_only = title_only.replace(" " + " ".join(long_name.split()[:n_]) + " ", " ")
     role = 2 if any(re.search(rf"\b{re.escape(w)}\b", title_only) for w in words) else 0
     is_exec = bool(EXECUTIVE.search(headline))
@@ -131,8 +130,8 @@ def judge_person(company_name, name, headline, snippet, profile, settings):
     level = seniority(headline) if headline else 1
     if is_exec:
         level = max(level, 5)
-    rank = role * 20 + level * 5 + (5 if strong else 0) + (0 if former else 15) + (3 if is_exec and role == 0 else 0)
-    return {"role_match": role, "seniority": level, "company_match": "strong" if strong else "mentioned",
+    rank = role * 20 + level * 5 + (0 if former else 15) + (3 if is_exec and role == 0 else 0)
+    return {"role_match": role, "seniority": level,
             "is_current": 0 if former else 1, "kind": "marketing" if role else "executive", "rank_score": rank}
 
 
@@ -154,7 +153,7 @@ def find_people(search, company_name, settings, min_found=2):
             break                                   # third search only if the first two found too few
         if i == 3 and marketing:
             break                                   # fourth (founder/CEO) search only if no marketing person yet
-        status, results = search.query(q, "people")
+        status, results = search.query(q, "people", settings.contacts.refresh_days)
         n += 1
         failed += status == "failed"
         for r in results:
@@ -177,11 +176,11 @@ def save_people(con, company_id, people, keep):
     for p in people[:keep]:
         key = p["linkedin_url"] or names.norm_name(p["name"])
         con.execute(
-            "INSERT INTO contacts (company_id, name, name_key, title, linkedin_url, seniority, role_match, company_match, "
-            "is_current, kind, source, source_url, snippet, rank_score, found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "INSERT INTO contacts (company_id, name, name_key, title, linkedin_url, seniority, role_match, "
+            "is_current, kind, source, source_url, snippet, rank_score, found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(company_id, name_key) DO UPDATE SET title=excluded.title, seniority=excluded.seniority, "
-            "role_match=excluded.role_match, company_match=excluded.company_match, is_current=excluded.is_current, "
+            "role_match=excluded.role_match, is_current=excluded.is_current, "
             "kind=excluded.kind, snippet=excluded.snippet, rank_score=excluded.rank_score, found_at=excluded.found_at",
             (company_id, p["name"], key, p["title"], p["linkedin_url"], p["seniority"], p["role_match"],
-             p["company_match"], p["is_current"], p["kind"], "web search", p["source_url"], p["snippet"],
+             p["is_current"], p["kind"], "web search", p["source_url"], p["snippet"],
              p["rank_score"], db.now()))

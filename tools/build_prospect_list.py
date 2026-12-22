@@ -34,7 +34,7 @@ STATUSES = "Contacted,Replied,Meeting set,Not interested,Wrong contact"
 
 
 def title(p):
-    return re.sub(r"\s+-\s+\w+ing$", "", p["title"] or "")     # "Founder at Arogga - Disrupting"
+    return re.sub(r"\s+-\s+\w+ing$", "", p["title"] or "")     # "Founder at Acme - Disrupting"
 
 
 def blocks_from_data(comp_rows):
@@ -43,7 +43,7 @@ def blocks_from_data(comp_rows):
         c = cd["c"]
         name = c["name"].strip()
         if name.islower():
-            name = name[:1].upper() + name[1:]          # "dazzle" -> "Dazzle"
+            name = name[:1].upper() + name[1:]          # "acme" -> "Acme"
         company = {"Company": name, "Website": c["website"] or "",
                    "Company phone": pd_.phones(c["public_phones"], c["phone"]),
                    "Company email": pd_.emails(c["public_emails"], c["email"], limit=1)}
@@ -164,8 +164,8 @@ def main():
     s = pd_.settings_mod.load(args.config)
     out_dir = s.storage.output_folder
     path = os.path.join(out_dir, f"Prospect_List_{time.strftime('%Y-%m-%d')}.xlsx")
-    comps, people, _ = pd_.load_data(s, args.top)
-    comp_rows, _ = pd_.build_rows(s, comps, people)
+    comps, people = pd_.load_data(s, args.top)
+    comp_rows = pd_.build_rows(s, comps, people)
     prev = previous_list(out_dir, path)
     blocks = carry_over(blocks_from_data(comp_rows), prev)
     n_rows = write(blocks, path)

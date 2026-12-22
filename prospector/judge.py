@@ -26,7 +26,7 @@ Rate each product's fit as high, medium, low, or unknown (when the evidence is t
 In "reason", give one or two short sentences that cite the specific evidence behind the ratings."""
 
 
-def run(ctx):
+def run(ctx, limit=0):
     s, con = ctx.s, ctx.con
     if not s.ranking.anthropic_api_key:
         ctx.log("judge: no Anthropic API key set, skipped (rule-based score is used)")
@@ -39,17 +39,19 @@ def run(ctx):
         "LEFT JOIN evidence e ON e.company_id=c.id WHERE c.excluded=0 AND sc.judged_at='' "
         "AND c.id IN (SELECT company_id FROM scores JOIN companies ON companies.id=scores.company_id "
         "             WHERE companies.excluded=0 ORDER BY total DESC LIMIT ?)", (s.ranking.judge_top_n,)).fetchall()
+    if limit:
+        rows = rows[:limit]
     ctx.log(f"judge: Claude is judging {len(rows)} companies")
     system = SYSTEM.format(products=s.ranking.products.strip())
     done = 0
     for r in rows:
-        people = con.execute("SELECT name, title FROM contacts WHERE company_id=? AND kind='marketing' "
+        people = con.execute("SELECT title FROM contacts WHERE company_id=? AND kind='marketing' "
                              "ORDER BY rank_score DESC LIMIT 3", (r["id"],)).fetchall()
         facts = "\n".join(f"{k}: {v}" for k, v in [
             ("Company", r["name"]), ("Industry", r["industry"]), ("City", r["city"]),
             ("Description", r["description"][:500]), ("Website", r["website"]), ("Website status", r["site_status"]),
             ("Website title", r["page_title"]), ("Website description", r["meta_description"]),
-            ("Evidence", r["reasons"]), ("Marketing team found", "; ".join(f"{p['name']} ({p['title']})" for p in people)),
+            ("Evidence", r["reasons"]), ("Marketing job titles found", "; ".join(p["title"] for p in people)),
         ] if v)
         try:
             resp = client.beta.messages.parse(

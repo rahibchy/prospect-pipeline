@@ -1,8 +1,9 @@
 """
 Web search with a cache, three providers and honest failure handling.
 
-Every query and its results are cached in the database, so reruns never repeat a search
-that already worked. Results are lists of {"title", "url", "snippet"}.
+Every query and its results are cached in the database, so reruns do not repeat a search
+that already worked. Callers can set a maximum age, after which the search is run again.
+Results are lists of {"title", "url", "snippet"}.
 
 Status of a query:
   ok      results found
@@ -21,7 +22,7 @@ import time
 
 import requests
 
-from .db import now
+from .db import now, older_than
 
 FREE_BACKENDS = ["bing", "yahoo", "duckduckgo", "brave", "mojeek"]
 PACE = (2.0, 4.0)                       # seconds between free searches
@@ -48,17 +49,19 @@ class Search:
         self._ddgs = None
 
     # ---------- public ----------
-    def query(self, q, kind="company"):
-        """Returns (status, results)."""
-        row = self.con.execute("SELECT status, results_json FROM search_cache WHERE provider=? AND query=?",
+    def query(self, q, kind="company", max_age_days=None):
+        """Returns (status, results). A cached answer older than max_age_days is searched again."""
+        row = self.con.execute("SELECT status, results_json, fetched_at FROM search_cache WHERE provider=? AND query=?",
                                (self.provider, q)).fetchone()
-        if row and row["status"] in ("ok", "none"):
+        answered = row and row["status"] in ("ok", "none")
+        if answered and (max_age_days is None or row["fetched_at"] >= older_than(max_age_days)):
             self.stats["cached"] += 1
             return row["status"], json.loads(row["results_json"])
         status, results = self._live(q, kind)
-        self.con.execute("INSERT OR REPLACE INTO search_cache VALUES (?,?,?,?,?,?)",
-                         (self.provider, q, kind, status, json.dumps(results, ensure_ascii=False), now()))
-        self.con.commit()
+        if status != "failed" or not answered:          # a failed refresh keeps the older answer
+            self.con.execute("INSERT OR REPLACE INTO search_cache VALUES (?,?,?,?,?,?)",
+                             (self.provider, q, kind, status, json.dumps(results, ensure_ascii=False), now()))
+            self.con.commit()
         self.stats[status] += 1
         return status, results
 
@@ -117,7 +120,8 @@ class Search:
         out = []
         for x in raw:
             url = x.get("href", "")
-            if not url or "bing.com/" in url or "go.microsoft.com" in url:
+            # Bing sometimes returns its own redirect paths ("/go/v1/...") instead of the real address.
+            if not url.startswith(("http://", "https://")) or "bing.com/" in url or "go.microsoft.com" in url:
                 continue
             out.append({"title": x.get("title", ""), "url": url, "snippet": x.get("body", "")})
         return out
@@ -129,11 +133,12 @@ class Search:
         canaries = random.sample([r["query"] for r in rows], min(2, len(rows))) or [FALLBACK_CANARY.get(kind, q)]
         for c in canaries:
             time.sleep(random.uniform(*PACE))
-            try:
-                if self._ddgs_query(c, "bing"):
-                    return True
-            except Exception:
-                pass
+            for backend in FREE_BACKENDS:
+                try:
+                    if self._ddgs_query(c, backend):
+                        return True
+                except Exception:
+                    pass
         return False
 
     def _free(self, q, kind):

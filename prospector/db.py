@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 CREATE TABLE IF NOT EXISTS contacts (
     id INTEGER PRIMARY KEY,
     company_id INTEGER, name TEXT, name_key TEXT, title TEXT, linkedin_url TEXT DEFAULT '',
-    seniority INTEGER DEFAULT 0, role_match INTEGER DEFAULT 0, company_match TEXT, is_current INTEGER DEFAULT 1,
+    seniority INTEGER DEFAULT 0, role_match INTEGER DEFAULT 0, is_current INTEGER DEFAULT 1,
     email TEXT DEFAULT '', phone TEXT DEFAULT '', kind TEXT, source TEXT, source_url TEXT, snippet TEXT,
     rank_score INTEGER DEFAULT 0, found_at TEXT,
     UNIQUE (company_id, name_key)

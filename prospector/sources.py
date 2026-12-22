@@ -23,7 +23,7 @@ API_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/1
 def _get_json(url, tries=3):
     for i in range(tries):
         try:
-            r = requests.get(url, headers=API_HEADERS, timeout=30, verify=False)
+            r = requests.get(url, headers=API_HEADERS, timeout=30)
             if r.status_code == 200:
                 return r.json()
         except (requests.RequestException, ValueError):
@@ -49,13 +49,16 @@ def _directory_contact(con, company_id, name, title, phone, email, source, sourc
         return
     con.execute(
         "INSERT OR IGNORE INTO contacts (company_id, name, name_key, title, phone, email, kind, source, source_url, "
-        "company_match, is_current, rank_score, found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "is_current, rank_score, found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (company_id, name, names.norm_name(name) or name.lower(), (title or "").strip(), (phone or "").strip(" ,;"),
-         (email or "").strip(), "directory", source, source_url, "directory", 1, 5, db.now()))
+         (email or "").strip(), "directory", source, source_url, 1, 5, db.now()))
 
 
 # ---------------- e-CAB ----------------
-def ecab(ctx):
+HIDDEN_FIELDS = ["email", "phone", "address", "city", "founded", "description"]
+
+
+def ecab(ctx, limit=0):
     con, log, days = ctx.con, ctx.log, ctx.s.sources.refresh_days
     first = _get_json("https://e-cab.net/get-member-list?page=1")
     if not first:
@@ -64,6 +67,8 @@ def ecab(ctx):
     last = first["meta"]["last_page"]
     added = 0
     for page in range(1, last + 1):
+        if limit and added >= limit:          # whole pages only, so a page marked done really is
+            break
         if db.done_within(con, "ecab", f"page:{page}", days):
             continue
         data = first if page == 1 else _get_json(f"https://e-cab.net/get-member-list?page={page}")
@@ -83,28 +88,27 @@ def ecab(ctx):
             # Respect that: keep only the company name, website and social pages.
             private = str(m.get("show_information_website") or "").lower() == "no"
             rec = {"name": m.get("company_name"), "website": m.get("website") or m.get("other_website") or "",
-                   "email": "" if private else next((e for e in emails if e), ""),
-                   "phone": "" if private else (m.get("work_phone") or next((p for p in phones if p), "")),
+                   "email": next(iter(emails), ""), "phone": m.get("work_phone") or next(iter(phones), ""),
                    "facebook_url": m.get("fb_url") or "", "linkedin_url": m.get("le_url") or "",
-                   "address": "" if private else addr, "city": _city(addr), "founded": m.get("establishment_year") or "",
+                   "address": addr, "city": _city(addr), "founded": m.get("establishment_year") or "",
                    "description": _clean_html(m.get("short_profile") or m.get("service_overview") or "")[:600],
                    "industry": "e-commerce (e-CAB member)"}
+            hidden = {k: str(rec[k]).strip() for k in HIDDEN_FIELDS} if private else {}
+            rec.update(dict.fromkeys(hidden, ""))
             cid = db.upsert_company(con, rec, "e-CAB")
             if not cid:
                 continue
             added += 1
             url = f"https://e-cab.net/company-profile/{m.get('membership_no') or m.get('id')}"
-            keep = {k: m.get(k) for k in ["id", "membership_no", "member_category", "company_name", "website",
-                                          "fb_url", "le_url", "establishment_year", "show_information_website"]
-                    + ([] if private else ["owner_name", "designation"])}
+            keep = {k: m.get(k) for k in ["id", "membership_no", "company_name", "website", "fb_url", "le_url",
+                                          "show_information_website"]
+                    + ([] if private else ["member_category", "establishment_year", "owner_name", "designation"])}
             db.save_source_item(con, "e-CAB", m.get("id"), cid, keep)
             if private:
-                # Undo anything an earlier run stored before this rule existed.
+                # The member may have hidden their details since an earlier run: remove what it stored.
                 con.execute("DELETE FROM contacts WHERE company_id=? AND source='e-CAB'", (cid,))
-                con.execute("UPDATE companies SET phone=CASE WHEN phone=? THEN '' ELSE phone END, "
-                            "email=CASE WHEN email IN (" + ",".join("?" * max(len(emails), 1)) + ") THEN '' ELSE email END, "
-                            "address=CASE WHEN address=? THEN '' ELSE address END WHERE id=?",
-                            (m.get("work_phone") or next((p for p in phones if p), ""), *(emails or [""]), addr, cid))
+                for field, value in hidden.items():
+                    con.execute(f"UPDATE companies SET {field}='' WHERE id=? AND {field}=?", (cid, value))
                 continue
             _directory_contact(con, cid, m.get("owner_name"), m.get("designation") or "Owner (e-CAB listing)",
                                m.get("company_head_phone") or rec["phone"], rec["email"], "e-CAB", url)
@@ -121,29 +125,27 @@ def ecab(ctx):
 
 
 # ---------------- BASIS ----------------
-def basis(ctx):
+def basis(ctx, limit=0):
     con, log, days = ctx.con, ctx.log, ctx.s.sources.refresh_days
     first = _get_json("https://basis.org.bd/get-member-list?page=1")
     if not first:
         log("BASIS: directory not reachable, skipped")
         return
     last = first["meta"]["last_page"]
+    fresh = {r["item_id"] for r in con.execute("SELECT item_id FROM source_items WHERE source='BASIS' AND fetched_at>=?",
+                                               (db.older_than(days),))}
     members = []
     for page in range(1, last + 1):
         data = first if page == 1 else _get_json(f"https://basis.org.bd/get-member-list?page={page}")
-        if data:
-            members += data.get("data", [])
+        members += [m for m in (data or {}).get("data", []) if m.get("membership_no") and str(m["membership_no"]) not in fresh]
+        if limit and len(members) >= limit:
+            members = members[:limit]
+            break
         time.sleep(0.3)
-    log(f"BASIS: {len(members)} members listed; reading profiles (new or older than {days} days)")
-    cutoff = db.older_than(days)
-    done = n = 0
+    log(f"BASIS: {len(members)} profiles to read (new or older than {days} days)")
+    done = 0
     for m in members:
-        no = m.get("membership_no")
-        if not no:
-            continue
-        row = con.execute("SELECT fetched_at FROM source_items WHERE source='BASIS' AND item_id=?", (no,)).fetchone()
-        if row and row["fetched_at"] >= cutoff:
-            continue
+        no = m["membership_no"]
         prof = _get_json(f"https://basis.org.bd/get-company-profile/{no}")
         p = (prof or {}).get("member") or {}
         if not p:
@@ -166,10 +168,9 @@ def basis(ctx):
             _directory_contact(con, cid, rep.get("name"), rep.get("designation") or "Representative (BASIS listing)",
                                "" if rep.get("hide_mobile") else rep.get("mobile"), rep.get("email"), "BASIS", url)
         done += 1
-        n += 1
         con.commit()                      # commit each profile: never hold the database during network calls
-        if n % 100 == 0:
-            log(f"BASIS: {n} profiles read")
+        if done % 100 == 0:
+            log(f"BASIS: {done} profiles read")
         time.sleep(0.4)
     con.commit()
     log(f"BASIS: {done} profiles read this run")
@@ -189,16 +190,18 @@ def _company_from_title(title):
     return parts[0] if parts else ""
 
 
-def search(ctx):
+def search(ctx, limit=0):
     s, con, log = ctx.s, ctx.con, ctx.log
     country, cc = s.target.country, s.target.country_code
     days = s.sources.refresh_days
     added = 0
     for kw in s.target.keywords:
         for q in (f"site:linkedin.com/company {kw} {country}", f"{kw} company {country}"):
+            if limit and added >= limit:
+                break
             if db.done_within(con, "discover-search", q, days):
                 continue
-            status, results = ctx.search.query(q, "company")
+            status, results = ctx.search.query(q, "company", days)
             if status == "failed":
                 continue
             for r in results:
@@ -222,6 +225,8 @@ def search(ctx):
                         added += bool(cid)
             db.mark_done(con, "discover-search", q)
             con.commit()
+        if limit and added >= limit:
+            break
         log(f"search: '{kw}' done")
     log(f"search: {added} company mentions found")
 
@@ -233,7 +238,7 @@ COLS = {"website": ["website", "url", "domain", "web"], "email": ["email", "gene
         "description": ["business description", "description", "short profile"], "industry": ["industry"]}
 
 
-def files(ctx):
+def files(ctx, limit=0):
     import pandas as pd
     for f in ctx.s.sources.import_files:
         path = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -245,6 +250,8 @@ def files(ctx):
             df = max(sheets.values(), key=len)
         else:
             df = pd.read_csv(path, dtype=str, encoding="utf-8-sig")
+        if limit:
+            df = df.head(limit)
         lower = {c.lower().strip(): c for c in df.columns}
         ncol = next((lower[c] for c in NAME_COLS if c in lower), None)
         if not ncol:

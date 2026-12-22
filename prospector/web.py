@@ -7,7 +7,7 @@ import requests
 import urllib3
 from bs4 import BeautifulSoup
 
-urllib3.disable_warnings()
+urllib3.disable_warnings()      # many small company sites have broken certificates; pages are only read
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                          "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
@@ -107,7 +107,7 @@ def count_sitemap(base):
     return total, products
 
 
-def _contacts_from(soup, text, links, domain):
+def _contacts_from(text, links):
     emails = {l[7:].split("?")[0].strip().lower() for l in links if l.lower().startswith("mailto:")}
     emails |= {e.lower() for e in EMAIL.findall(text)}
     emails = {e for e in emails if not BAD_EMAIL.search(e) and len(e) < 80}
@@ -165,8 +165,7 @@ def site_evidence(website):
     out["outlet_mentions"] = len(OUTLET.findall(text))
     for net in ["facebook", "instagram", "youtube", "linkedin", "tiktok"]:
         out[f"{net}_on_site"] = next((l for l in links if f"{net}.com/" in l.lower()), "")[:150]
-    domain = urlparse(r.url).hostname or ""
-    emails, phones = _contacts_from(soup, text, links, domain)
+    emails, phones = _contacts_from(text, links)
     # Contact page: where hotlines and team emails usually are.
     contact = next((urljoin(r.url, a.get("href")) for a in anchors
                     if a.get("href") and re.search(r"contact|যোগাযোগ", (a.get("href") + " " + a.get_text(" ")).lower())
@@ -178,7 +177,7 @@ def site_evidence(website):
                 csoup = BeautifulSoup(cp.text, "html.parser")
                 ctext = csoup.get_text(" ", strip=True)
                 clinks = [a.get("href", "") or "" for a in csoup.find_all("a")]
-                e2, p2 = _contacts_from(csoup, ctext, clinks, domain)
+                e2, p2 = _contacts_from(ctext, clinks)
                 emails |= e2; phones |= p2
                 out["contact_page"] = cp.url
                 if not out["hotline_numbers"]:

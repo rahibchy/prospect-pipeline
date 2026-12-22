@@ -8,7 +8,7 @@ LEGAL = (r"\b(limited|ltd|plc|pvt|private|inc|llc|co|company|corporation|corp|gr
 # Domains that are never a company's own website.
 NOT_COMPANY_DOMAINS = (
     "facebook.com", "fb.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com",
-    "tiktok.com", "wikipedia.org", "google.com", "bing.com", "daraz.com.bd", "amazon.", "blogspot.",
+    "tiktok.com", "wikipedia.org", "google.", "bing.com", "daraz.com.bd", "amazon.", "blogspot.",
     "wordpress.com", "wixsite.com", "medium.com", "crunchbase.com", "zoominfo.com", "rocketreach.co",
     "dnb.com", "f6s.com", "ensun.io", "clutch.co", "glassdoor.", "bdjobs.com", "tracxn.com",
     "techbehemoths.com", "info-clipper.com", "bitscale.ai", "revenuebase.ai", "e-cab.net", "basis.org.bd",
@@ -48,12 +48,13 @@ def domain_of(url):
 
 
 def is_company_domain(domain):
-    return bool(domain) and not any(bad in domain for bad in NOT_COMPANY_DOMAINS)
+    return bool(domain) and not any(_matches(domain, bad) for bad in NOT_COMPANY_DOMAINS)
 
 
-def company_key(name, website=""):
-    d = domain_of(website)
-    if is_company_domain(d):
-        return "d:" + d
-    n = norm_name(name)
-    return "n:" + n if n else ""
+def _matches(domain, bad):
+    """'x.com' matches x.com and www.x.com but not acmex.com; 'amazon.' matches any amazon.<country>."""
+    if bad.endswith("."):
+        return f".{bad}" in f".{domain}"
+    if "." not in bad:                       # a word used in many directory domains, e.g. "yellowpages"
+        return bad in domain
+    return domain == bad or domain.endswith("." + bad)

@@ -15,14 +15,16 @@ def test_legal_suffixes_and_brackets_are_ignored():
     assert names.short_name("Acme Foods Ltd.") == "Acme Foods"
 
 
-def test_domain_and_company_key():
+def test_domain_is_taken_from_a_url():
     assert names.domain_of("https://www.acme.com.bd/about") == "acme.com.bd"
-    assert names.company_key("Acme Foods Ltd", "https://www.acme.com.bd") == "d:acme.com.bd"
 
 
 def test_social_sites_are_not_company_domains():
     assert not names.is_company_domain("facebook.com")
+    assert not names.is_company_domain("shop.amazon.co.uk")
+    assert not names.is_company_domain("google.com.bd")
     assert names.is_company_domain("acme.com.bd")
+    assert names.is_company_domain("acmex.com")          # ends in "x.com", but is not x.com
 
 
 # --- phone numbers ---
@@ -41,6 +43,12 @@ def test_seniority_ranks_heads_above_managers_above_interns():
     assert contacts.seniority("Brand Manager") > contacts.seniority("Intern")
 
 
+def test_deputy_general_manager_ranks_below_general_manager():
+    general = contacts.seniority("General Manager, Marketing")
+    assert contacts.seniority("Deputy General Manager, Marketing") < general
+    assert contacts.seniority("Assistant General Manager, Marketing") < general
+
+
 # --- who is kept as a contact ---
 def judge(headline, snippet="Dhaka", profile="https://bd.linkedin.com/in/example", name="Jane Doe"):
     return contacts.judge_person("Acme Foods", name, headline, snippet, profile, SETTINGS)
@@ -48,7 +56,7 @@ def judge(headline, snippet="Dhaka", profile="https://bd.linkedin.com/in/example
 
 def test_marketing_lead_at_the_company_is_kept():
     person = judge("Head of Marketing at Acme Foods")
-    assert person["kind"] == "marketing" and person["company_match"] == "strong" and person["is_current"] == 1
+    assert person["kind"] == "marketing" and person["is_current"] == 1
 
 
 def test_person_at_a_different_company_is_dropped():
