@@ -8,7 +8,7 @@ A Python command-line tool that builds a B2B prospect list. It finds companies, 
 |---|---|
 | **Problem** | TechGarlic needed companies to contact for two B2B products: an omnichannel customer experience (CX) platform and a social listening and market intelligence tool. |
 | **Role** | Designed and built it: sources, scoring signals, contact rules and the outreach sheet. |
-| **Outcome** | The run of 19 November 2026 ranked 5,468 company records. The outreach list built from it on 22 November holds the top 300, and 225 of those have at least one named contact. |
+| **Outcome** | The run of 19 November 2026 ranked 5,468 company records. The outreach list built from it on 22 November holds the top 300. 225 of those have a named person: marketing staff, an executive, or an owner or representative listed in a directory. |
 
 This repository holds code only. Collected data and results are not included.
 
@@ -75,6 +75,7 @@ The 225 companies with a named contact include owners and representatives listed
 
 ## Privacy
 
+- It follows each company website's `robots.txt`, checks certificates and identifies itself by name.
 - It reads search results, public member directories and company websites. It does not log in to any site or open LinkedIn pages.
 - For people found by search it stores the name, job title, profile link and search snippet.
 - For directory members it stores the owner or representative where the directory lists one, with the phone and email shown. The outreach list joins these to a search result when the names match.
@@ -91,7 +92,7 @@ The 225 companies with a named contact include owners and representatives listed
 - The Claude judge and the Serper and Brave search options have not been run with live keys.
 - Phone formats, hotline patterns and both directories are specific to Bangladesh. Other countries work through web search only.
 - The scoring rules are written in code for the two products above. They have not been checked against sales results.
-- Website checks use a browser user agent, do not apply `robots.txt` rules, and accept invalid certificates.
+- Sites with a broken certificate or a `robots.txt` that disallows the tool are not read, so they get no website points. The November run did not have these checks, so a new run will rank some companies differently.
 
 ## Structure
 
@@ -103,4 +104,4 @@ tools/             outreach list builder, contact finder evaluation
 tests/             offline tests with fictional data
 ```
 
-Built by Rahib Mabsur Chowdhury at TechGarlic.
+Built by Rahib Mabsur Chowdhury for a need that came up at work. It contains no company data.

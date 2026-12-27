@@ -2,17 +2,16 @@
 import re
 import threading
 from urllib.parse import unquote, urljoin, urlparse
+from urllib.robotparser import RobotFileParser
 
 import requests
-import urllib3
 from bs4 import BeautifulSoup
 
-urllib3.disable_warnings()      # many small company sites have broken certificates; pages are only read
-
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                         "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+BOT = "ProspectPipeline"
+HEADERS = {"User-Agent": f"Mozilla/5.0 (compatible; {BOT}/1.0; +https://github.com/rahibchy/prospect-pipeline)"}
 TIMEOUT = (5, 10)
 MAX_BYTES = 2_000_000
+SKIPPED = "not checked (robots.txt)"
 
 # Script signatures of chat / helpdesk tools. Finding one = the company already handles queries online.
 CHAT_SIGNS = {
@@ -51,8 +50,44 @@ class Page:
         self.url, self.status, self.text = url, status, text
 
 
+class NotAllowed(Exception):
+    """The site's robots.txt asks programs like this one not to read the page."""
+
+
+_robots = {}
+
+
+def _robots_for(url):
+    """The rules of the site that `url` is on. A missing or unreachable robots.txt sets no rules."""
+    site = "{0.scheme}://{0.netloc}".format(urlparse(url))
+    if site not in _robots:
+        text = ""
+        try:
+            r = session().get(site + "/robots.txt", timeout=TIMEOUT)
+            if r.status_code == 200 and "<html" not in r.text[:500].lower():
+                text = r.text[:MAX_BYTES]
+        except requests.RequestException:
+            pass
+        rules = RobotFileParser()
+        rules.parse(text.splitlines())
+        _robots[site] = (rules, text)
+    return _robots[site]
+
+
+def _check_allowed(url):
+    if not _robots_for(url)[0].can_fetch(BOT, url):
+        raise NotAllowed(url)
+
+
 def _fetch(url):
-    r = session().get(url, timeout=TIMEOUT, verify=False, allow_redirects=True, stream=True)
+    _check_allowed(url)
+    r = session().get(url, timeout=TIMEOUT, allow_redirects=True, stream=True)
+    if r.history:
+        try:
+            _check_allowed(r.url)
+        except NotAllowed:
+            r.close()
+            raise
     raw = b""
     for chunk in r.iter_content(65536):
         raw += chunk
@@ -83,7 +118,7 @@ def count_sitemap(base):
     total = products = 0
     queue, seen = [urljoin(base, "/sitemap.xml"), urljoin(base, "/sitemap_index.xml")], set()
     try:
-        queue = re.findall(r"(?im)^sitemap:\s*(\S+)", get(urljoin(base, "/robots.txt")).text) + queue
+        queue = re.findall(r"(?im)^sitemap:\s*(\S+)", _robots_for(base)[1]) + queue
     except Exception:
         pass
     while queue and len(seen) < 8:
@@ -142,6 +177,9 @@ def site_evidence(website):
         return out
     try:
         r = get(url)
+    except NotAllowed:
+        out["site_status"] = SKIPPED
+        return out
     except Exception as e:
         out["site_status"], out["error"] = "unreachable", type(e).__name__
         return out

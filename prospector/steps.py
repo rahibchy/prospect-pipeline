@@ -133,7 +133,7 @@ def score(ctx):
             d += 2; z += 1; why.append("outlets/branches")
         if alive:
             z += 1; d += 1
-        elif r["site_status"]:
+        elif r["site_status"] and r["site_status"] != web.SKIPPED:
             z -= 2; d -= 2; why.append(f"website {r['site_status']}")
         if r["linkedin_url"]:
             d += 1
