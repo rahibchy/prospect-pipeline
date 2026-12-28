@@ -1,5 +1,5 @@
 """
-TechGarlic Prospector: from a target description to ranked companies with marketing contacts.
+Prospect Pipeline: from a target description to ranked companies with marketing contacts.
 
   python run.py                      # every step, in order
   python run.py discover             # only some steps (any of: discover websites evidence score contacts judge export)

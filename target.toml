@@ -1,4 +1,4 @@
-# TechGarlic Prospector settings.
+# Prospect Pipeline settings.
 # Edit this file to change what the pipeline looks for, then run run.bat (or: python run.py).
 # Nothing else needs to exist: the pipeline starts from this file alone.
 
