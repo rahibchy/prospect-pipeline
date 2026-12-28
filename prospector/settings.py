@@ -17,7 +17,8 @@ def load(path=None):
     s.path = path
     if not s.storage.database:
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        s.storage.database = os.path.join(base, "TechGarlic Prospector", "prospects.db")
+        old = os.path.join(base, "TechGarlic Prospector", "prospects.db")     # the folder's name before December 2026
+        s.storage.database = old if os.path.exists(old) else os.path.join(base, "Prospect Pipeline", "prospects.db")
     s.storage.database = os.path.join(ROOT, s.storage.database)      # an absolute path stays as it is
     os.makedirs(os.path.dirname(s.storage.database), exist_ok=True)
     out = s.storage.output_folder

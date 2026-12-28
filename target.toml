@@ -62,7 +62,7 @@ about brands online. Good fit: consumer brands with an active marketing team and
 """
 
 [storage]
-# Leave empty to keep the working database outside OneDrive (in %LOCALAPPDATA%\TechGarlic Prospector),
+# Leave empty to keep the working database outside OneDrive (in %LOCALAPPDATA%\Prospect Pipeline),
 # because OneDrive can lock a database while it syncs. The results you read go to output_folder.
 database = ""
 output_folder = "output"
