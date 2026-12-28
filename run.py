@@ -91,7 +91,7 @@ def pipeline(a):
         return 1
     ctx = SimpleNamespace(s=s, con=con, search=search, log=log, root=settings.ROOT)
     todo = a.steps or STEPS
-    log(f"=== TechGarlic Prospector: {s.target.name} | steps: {', '.join(todo)} | database: {s.storage.database}")
+    log(f"=== Prospect Pipeline: {s.target.name} | steps: {', '.join(todo)} | database: {s.storage.database}")
     t0 = time.time()
     try:
         if "discover" in todo:
