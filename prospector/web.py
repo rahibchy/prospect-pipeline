@@ -28,6 +28,7 @@ CHAT_SIGNS = {
 PRODUCT_PATH = re.compile(r"/(product|products|p|item|shop)/", re.I)
 HOTLINE = re.compile(r"(?<!\d)(16\d{3}|09\d{9})(?!\d)")                 # BD short codes and 09 numbers
 PHONE = re.compile(r"(?<![\d+])(?:\+?880[\s-]?|0)1[3-9]\d{2}[\s-]?\d{6}(?!\d)")  # BD mobiles
+PRICE = re.compile(r"(?:\bTk\.?|\bBDT|৳)\s*:?\s*\d[\d,]*", re.I)        # "Tk 16500" is not a hotline
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 OUTLET = re.compile(r"\b(outlets?|branches|showrooms?|store locator|our stores|find a store)\b", re.I)
 BAD_EMAIL = re.compile(r"\.(png|jpe?g|gif|webp|svg)$|example\.|sentry|wixpress|@2x", re.I)
@@ -58,18 +59,23 @@ _robots = {}
 
 
 def _robots_for(url):
-    """The rules of the site that `url` is on. A missing or unreachable robots.txt sets no rules."""
+    """The rules of the site that `url` is on. A missing or unreachable robots.txt sets no rules; a server error on it closes the site."""
     site = "{0.scheme}://{0.netloc}".format(urlparse(url))
     if site not in _robots:
-        text = ""
+        text, down = "", False
         try:
             r = session().get(site + "/robots.txt", timeout=TIMEOUT)
-            if r.status_code == 200 and "<html" not in r.text[:500].lower():
-                text = r.text[:MAX_BYTES]
+            down = r.status_code >= 500             # the rules exist but cannot be read: stay out
+            if r.status_code == 200:
+                got = r.content[:MAX_BYTES].decode("utf-8-sig", "replace")          # -sig drops a leading BOM
+                if "<html" not in got[:500].lower():
+                    text = got
         except requests.RequestException:
             pass
         rules = RobotFileParser()
-        rules.parse(text.splitlines())
+        # The standard library reads "*" literally, so "Disallow: /*" would allow everything.
+        rules.parse(re.sub(r"(?im)^([ \t]*disallow[ \t]*:[ \t]*)/\*(?=[ \t\r]*(?:#|$))", r"\1/", text).splitlines())
+        rules.disallow_all = down
         _robots[site] = (rules, text)
     return _robots[site]
 
@@ -77,6 +83,17 @@ def _robots_for(url):
 def _check_allowed(url):
     if not _robots_for(url)[0].can_fetch(BOT, url):
         raise NotAllowed(url)
+
+
+def _decode(raw, content_type, encoding):
+    """requests assumes ISO-8859-1 when no charset is sent, which garbles Bangla: ask the page, else UTF-8."""
+    if "charset" not in content_type.lower():
+        meta = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", raw[:4096], re.I)
+        encoding = meta.group(1).decode() if meta else "utf-8"
+    try:
+        return raw.decode(encoding or "utf-8", errors="replace")
+    except LookupError:                         # a charset name Python does not know
+        return raw.decode("utf-8", errors="replace")
 
 
 def _fetch(url):
@@ -94,12 +111,14 @@ def _fetch(url):
         if len(raw) > MAX_BYTES:
             break
     r.close()
-    return Page(r.url, r.status_code, raw.decode(r.encoding or "utf-8", errors="replace"))
+    return Page(r.url, r.status_code, _decode(raw, r.headers.get("content-type", ""), r.encoding))
 
 
 def get(url):
     try:
         return _fetch(url)
+    except requests.exceptions.SSLError:
+        raise                                   # a broken certificate is not worked around over plain http
     except requests.RequestException:
         if url.startswith("https://"):
             return _fetch("http://" + url[8:])
@@ -140,6 +159,10 @@ def count_sitemap(base):
         except Exception:
             continue
     return total, products
+
+
+def _hotlines(text):
+    return "; ".join(sorted(set(HOTLINE.findall(PRICE.sub(" ", text)))))[:100]
 
 
 def _contacts_from(text, links):
@@ -197,7 +220,7 @@ def site_evidence(website):
     out["whatsapp"] = "yes" if ("wa.me/" in lj or "api.whatsapp.com" in lj) else ""
     out["messenger_link"] = "yes" if re.search(r"(^|[/.])m\.me/", lj) else ""
     text = soup.get_text(" ", strip=True)
-    out["hotline_numbers"] = "; ".join(sorted(set(HOTLINE.findall(text))))[:100]
+    out["hotline_numbers"] = _hotlines(text)
     out["android_app"] = "yes" if "play.google.com" in lj else ""
     out["ios_app"] = "yes" if "apps.apple.com" in lj else ""
     out["outlet_mentions"] = len(OUTLET.findall(text))
@@ -219,7 +242,7 @@ def site_evidence(website):
                 emails |= e2; phones |= p2
                 out["contact_page"] = cp.url
                 if not out["hotline_numbers"]:
-                    out["hotline_numbers"] = "; ".join(sorted(set(HOTLINE.findall(ctext))))[:100]
+                    out["hotline_numbers"] = _hotlines(ctext)
         except Exception:
             pass
     out["public_emails"] = "; ".join(sorted(emails))[:300]

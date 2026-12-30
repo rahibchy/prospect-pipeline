@@ -13,10 +13,10 @@ import time
 
 import requests
 
-from . import db, names
+from . import db, names, web
 from .settings import ROOT
 
-API_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36",
+API_HEADERS = {**web.HEADERS,        # the directories are told who is asking, like every company site
                "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"}
 
 
@@ -107,8 +107,15 @@ def ecab(ctx, limit=0):
             if private:
                 # The member may have hidden their details since an earlier run: remove what it stored.
                 con.execute("DELETE FROM contacts WHERE company_id=? AND source='e-CAB'", (cid,))
+                # Web search supplies no contact details, so with no other source they are all e-CAB's, even when
+                # the directory now sends blanks. With other sources, only a value that still matches is known.
+                have = set(con.execute("SELECT sources FROM companies WHERE id=?", (cid,)).fetchone()[0].split(","))
                 for field, value in hidden.items():
-                    con.execute(f"UPDATE companies SET {field}='' WHERE id=? AND {field}=?", (cid, value))
+                    ours = {"e-CAB"} if field == "description" else {"e-CAB", "search"}   # search writes descriptions
+                    if have <= ours:
+                        con.execute(f"UPDATE companies SET {field}='' WHERE id=?", (cid,))
+                    else:
+                        con.execute(f"UPDATE companies SET {field}='' WHERE id=? AND {field}=?", (cid, value))
                 continue
             _directory_contact(con, cid, m.get("owner_name"), m.get("designation") or "Owner (e-CAB listing)",
                                m.get("company_head_phone") or rec["phone"], rec["email"], "e-CAB", url)
@@ -164,6 +171,8 @@ def basis(ctx, limit=0):
         db.save_source_item(con, "BASIS", no, cid, {k: p.get(k) for k in ["company_name", "membership_no", "website",
                                                                           "membership_type", "affiliate_category"]})
         rep = p.get("representatives_primary") or {}
+        if rep.get("hide_mobile"):          # hidden since an earlier run: remove what it stored
+            con.execute("UPDATE contacts SET phone='' WHERE company_id=? AND source='BASIS'", (cid,))
         if rep.get("name"):
             _directory_contact(con, cid, rep.get("name"), rep.get("designation") or "Representative (BASIS listing)",
                                "" if rep.get("hide_mobile") else rep.get("mobile"), rep.get("email"), "BASIS", url)

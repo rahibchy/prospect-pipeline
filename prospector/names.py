@@ -15,6 +15,7 @@ NOT_COMPANY_DOMAINS = (
     "prothomalo.com", "thedailystar.net", "tbsnews.net", "dhakatribune.com", "bssnews.net", "pinterest.",
     "apple.com", "play.google.com", "github.com", "yelp.", "justdial.", "yellowpages", "goodfirms.co",
     "opencorporates.com", "bizdirectory", "companieslist", "wikimapia.org", "foodpanda.com.bd",
+    "linktr.ee", "bit.ly", "business.site", "wa.me",
 )
 
 

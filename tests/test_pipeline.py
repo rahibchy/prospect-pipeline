@@ -1,11 +1,14 @@
 """Offline tests for search, sources, export and the judge. The network is replaced; all data is fictional."""
+import time
 from types import SimpleNamespace as NS
 
+import openpyxl
 import pandas as pd
 import pytest
 
+import build_prospect_list as bpl
 import run
-from prospector import db, export, judge, search, settings, sources
+from prospector import db, export, judge, search, settings, sources, steps, web
 
 
 @pytest.fixture
@@ -148,3 +151,131 @@ def test_unknown_source_is_a_clear_error(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         run.main()
     assert "unknown source" in capsys.readouterr().err
+
+
+def test_details_hidden_later_are_removed_even_if_the_directory_stops_sending_them(ctx, monkeypatch):
+    member = ecab_member()
+    monkeypatch.setattr(sources, "_get_json", lambda url: {"meta": {"last_page": 1}, "data": [member]})
+    monkeypatch.setattr(sources.time, "sleep", lambda s: None)
+    sources.ecab(ctx)
+    member.update(show_information_website="no", emails=[], work_phone="", current_office_address="",
+                  establishment_year="", short_profile="")
+    ctx.con.execute("DELETE FROM runs")
+    sources.ecab(ctx)
+    company = ctx.con.execute("SELECT * FROM companies").fetchone()
+    assert not any(company[f] for f in sources.HIDDEN_FIELDS)
+
+
+def test_a_basis_mobile_hidden_later_is_removed(ctx, monkeypatch):
+    rep = {"name": "Jane Roe", "mobile": "01700000002", "hide_mobile": 0}
+    member = {"company_name": "Beta Soft", "membership_no": 7, "representatives_primary": rep}
+    monkeypatch.setattr(sources, "_get_json", lambda url: {"meta": {"last_page": 1}, "data": [{"membership_no": 7}]}
+                        if "list" in url else {"member": member})
+    monkeypatch.setattr(sources.time, "sleep", lambda s: None)
+    sources.basis(ctx)
+    rep["hide_mobile"] = 1
+    ctx.con.execute("UPDATE source_items SET fetched_at='2020-01-01 00:00:00'")
+    sources.basis(ctx)
+    assert ctx.con.execute("SELECT phone FROM contacts").fetchone()[0] == ""
+
+
+def test_text_from_the_web_never_becomes_a_formula(ctx):
+    bad = '=HYPERLINK("http://bad.test","Head of Marketing")'
+    cid = add_company(ctx, "@SUM(A1)", website="https://acme.com.bd")
+    ctx.con.execute("INSERT INTO contacts (company_id, name, name_key, title, kind, phone) VALUES (?,?,?,?,?,?)",
+                    (cid, "Jane Doe", "jane", bad, "marketing", "+8801711000000"))
+    path = export.run(ctx)
+    book = openpyxl.load_workbook(path)
+    assert not [c.coordinate for ws in book for row in ws.iter_rows() for c in row if c.data_type == "f"]
+    csv_path = path.replace("PROSPECTS_", "CONTACTS_").replace(".xlsx", ".csv")
+    row = pd.read_csv(csv_path, dtype=str, encoding="utf-8-sig").iloc[0]
+    assert (row["Title"], row["Company"], row["Phone"]) == ("'" + bad, "'@SUM(A1)", "+8801711000000")
+
+
+def test_the_outreach_list_never_holds_a_formula(tmp_path):
+    path = str(tmp_path / "list.xlsx")
+    bpl.write([{"company": {"Company": "=1+1"}, "people": [{"Contact": "Jane", "Title": "=2+2", "LinkedIn": "=3+3"}]}], path)
+    assert not [c.coordinate for row in openpyxl.load_workbook(path).active.iter_rows() for c in row if c.data_type == "f"]
+
+
+# --- interrupted work ---
+def test_partly_searched_companies_are_searched_again(ctx):
+    add_company(ctx, "Acme Foods")
+    ctx.s.contacts.max_companies, ctx.s.contacts.per_company = 10, 5
+    ctx.s.contacts.role_words = ["marketing"]
+    status = ["failed"]
+    ctx.search = NS(state={"gave_up": False},
+                    query=lambda q, *a: ("none", []) if "head of" in q else (status[0], []))
+    steps.find_contacts(ctx)
+    status[0] = "none"
+    steps.find_contacts(ctx)
+    assert ctx.con.execute("SELECT status FROM contact_runs").fetchone()[0] == "ok"
+
+
+def test_unreachable_sites_are_tried_again(ctx, monkeypatch):
+    add_company(ctx, "Acme", website="https://acme.com.bd")
+    answers = [{"site_status": "unreachable"}, {"site_status": "alive"}]
+    monkeypatch.setattr(web, "site_evidence", lambda url: answers.pop(0))
+    steps.enrich(ctx)
+    steps.enrich(ctx)
+    assert ctx.con.execute("SELECT site_status FROM evidence").fetchone()[0] == "alive"
+
+
+def test_stopping_the_website_step_drops_the_queued_sites(ctx, monkeypatch):
+    for n in range(30):
+        add_company(ctx, f"Acme {n}", website=f"https://acme{n}.com.bd")
+    visited = []
+    monkeypatch.setattr(web, "site_evidence",
+                        lambda url: (visited.append(url), time.sleep(0.05), {"site_status": "alive"})[2])
+    real = steps.as_completed
+
+    def stopped(futures):
+        yield next(real(futures))
+        raise KeyboardInterrupt
+    monkeypatch.setattr(steps, "as_completed", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        steps.enrich(ctx, workers=2)
+    time.sleep(0.3)
+    assert len(visited) < 10
+
+
+# --- different companies, and people who moved ---
+def test_shared_link_pages_do_not_merge_companies(ctx):
+    for host in ["linktr.ee", "bit.ly", "wa.me", "business.site"]:
+        a = db.upsert_company(ctx.con, {"name": f"Acme {host}", "website": f"https://{host}/a"}, "test")
+        b = db.upsert_company(ctx.con, {"name": f"Beta {host}", "website": f"https://{host}/b"}, "test")
+        assert a != b
+
+
+@pytest.mark.parametrize("name, url, taken", [
+    ("Dhaka Foods Ltd", "https://www.dhakabank.com.bd/", False),
+    ("Acme FinTech", "https://acme.com.bd/", True),
+    ("Acme Foods", "https://acmefoodsbd.com/", True),
+])
+def test_a_partial_website_match_must_start_the_same_way(ctx, name, url, taken):
+    db.upsert_company(ctx.con, {"name": name}, "test")
+    ctx.search = NS(query=lambda *a: ("ok", [{"url": url, "title": "t", "snippet": "Bangladesh"}]))
+    steps.find_websites(ctx)
+    assert bool(ctx.con.execute("SELECT website FROM companies").fetchone()[0]) is taken
+
+
+@pytest.mark.parametrize("later, current", [
+    ("Head of Marketing at Globex", 0),
+    ("Head of Marketing", 1),                  # says nothing about where: keep
+    ("Ex-Head of Marketing at Acme Foods", 0),
+    ("Head of Marketing at Acme Fo...", 1),    # cut off by the search engine
+    ("Head of Marketing at Acme", 1),          # the same company, written short
+])
+def test_a_contact_who_moved_is_marked(ctx, later, current):
+    add_company(ctx, "Acme Foods")
+    ctx.s.contacts.max_companies, ctx.s.contacts.per_company = 10, 1
+    ctx.s.contacts.role_words = ["marketing"]
+    heads = {"jane": "Head of Marketing at Acme Foods"}
+    ctx.search = NS(state={"gave_up": False}, query=lambda *a: ("ok", [
+        {"url": f"https://bd.linkedin.com/in/{k}", "title": f"{k.title()} Doe - {v} | LinkedIn", "snippet": "Dhaka"}
+        for k, v in heads.items()]))
+    steps.find_contacts(ctx)
+    heads.update(jane=later, rina="Chief Marketing Officer at Acme Foods")       # ranks above Jane
+    ctx.con.execute("UPDATE contact_runs SET checked_at='2020-01-01 00:00:00'")
+    steps.find_contacts(ctx)
+    assert ctx.con.execute("SELECT is_current FROM contacts WHERE name='Jane Doe'").fetchone()[0] == current

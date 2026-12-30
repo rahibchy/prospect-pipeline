@@ -1,5 +1,6 @@
 """Writes output/PROSPECTS_<date>.xlsx (Summary, Companies, Contacts) and a CRM-ready contacts CSV."""
 import os
+import re
 import time
 
 import pandas as pd
@@ -85,12 +86,20 @@ def run(ctx):
     clean = lambda df: df.apply(lambda col: col.map(lambda v: ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v))
     comp, cont = clean(comp), clean(cont)
 
+    def as_text(ws):                    # web text starting with "=" must not become a live formula
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+
     stamp = time.strftime("%Y-%m-%d_%H%M")
     path = os.path.join(out_dir, f"PROSPECTS_{stamp}.xlsx")
     with pd.ExcelWriter(path, engine="openpyxl") as w:
         summary.to_excel(w, sheet_name="Summary", index=False)
         comp.to_excel(w, sheet_name="Companies", index=False)
         cont.to_excel(w, sheet_name="Contacts", index=False)
+        for ws in w.sheets.values():
+            as_text(ws)
         for name, widths in [("Summary", [45, 90]), ("Companies", [6, 34, 7, 45, 40, 10]),
                              ("Contacts", [6, 30, 7, 26, 40, 22, 9, 10, 40])]:
             ws = w.sheets[name]
@@ -104,6 +113,10 @@ def run(ctx):
     crm.insert(0, "First name", parts.str[0])
     crm.insert(1, "Last name", parts.str[1].fillna(""))
     csv_path = os.path.join(out_dir, f"CONTACTS_{stamp}.csv")
+    # The same for the CSV. Plain numbers such as "+8801711000000" run nothing and stay as they are.
+    safe = lambda v: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) \
+        and not re.fullmatch(r"[+\-\d\s;,()]+", v) else v
+    crm = crm.apply(lambda col: col.map(safe))
     crm[["First name", "Last name", "Name", "Title", "Company", "LinkedIn", "Email", "Phone", "Website",
          "Phones on website", "Emails on website", "Contact type", "Current role", "Score"]].to_csv(
         csv_path, index=False, encoding="utf-8-sig")

@@ -70,11 +70,15 @@ def parse_result(r):
     return name, headline, profile
 
 
+def company_variants(company_name):
+    forms = (names.norm_name(company_name), names.norm_name(names.short_name(company_name)),
+             names.short_name(company_name).lower())
+    return {v for v in forms if v and len(v) >= 2}
+
+
 def judge_person(company_name, name, headline, snippet, profile, settings):
     """Returns a dict describing the person's fit, or None to drop them."""
-    cn = names.norm_name(company_name)
-    sn = names.norm_name(names.short_name(company_name))
-    variants = {v for v in (cn, sn, names.short_name(company_name).lower()) if v and len(v) >= 2}
+    variants = company_variants(company_name)
     name_n = _norm(name)
     head_n = _norm(headline)
     snip_n = _norm(snippet).replace(name_n, " ")             # the snippet often repeats the person's name
@@ -144,8 +148,9 @@ def queries(company_name, settings):
             f"{short} {c} linkedin CEO founder marketing"]      # small companies: the founder decides
 
 
-def find_people(search, company_name, settings, min_found=2):
-    """Runs searches for one company. Returns (people, n_queries, status)."""
+def find_people(search, company_name, settings, min_found=2, headlines=None):
+    """Runs searches for one company. Returns (people, n_queries, status).
+    `headlines`, if given, is filled with every profile seen, kept or not."""
     people, n, failed = {}, 0, 0
     for i, q in enumerate(queries(company_name, settings)):
         marketing = sum(1 for p in people.values() if p["role_match"])
@@ -161,6 +166,9 @@ def find_people(search, company_name, settings, min_found=2):
             if not parsed:
                 continue
             name, headline, profile = parsed
+            cut_off = re.search(r"\.\.\.|…", r.get("title", "").split("LinkedIn")[0])   # may lose the company's name
+            if headlines is not None and not cut_off:
+                headlines[profile] = headline
             verdict = judge_person(company_name, name, headline, r.get("snippet", ""), profile, settings)
             if not verdict:
                 continue
@@ -184,3 +192,24 @@ def save_people(con, company_id, people, keep):
             (company_id, p["name"], key, p["title"], p["linkedin_url"], p["seniority"], p["role_match"],
              p["is_current"], p["kind"], "web search", p["source_url"], p["snippet"],
              p["rank_score"], db.now()))
+    for p in people[keep:]:             # former staff rank last and are cut: still mark a person stored earlier
+        if not p["is_current"]:
+            con.execute("UPDATE contacts SET is_current=0 WHERE company_id=? AND name_key=?",
+                        (company_id, p["linkedin_url"] or names.norm_name(p["name"])))
+
+
+def mark_moved(con, company_id, company_name, people, headlines):
+    """A stored person whose headline named this company and now names another employer has left.
+    Not being found again proves nothing, so only that case is marked."""
+    variants = company_variants(company_name)
+    here = lambda text: any(f" {_norm(v).strip()} " in _norm(text) for v in variants)
+    kept = {p["linkedin_url"] for p in people}
+    first_words = {_norm(v).split()[0] for v in variants if _norm(v).split()}
+    for row in con.execute("SELECT id, title, linkedin_url FROM contacts WHERE company_id=? AND is_current=1 "
+                           "AND source='web search'", (company_id,)).fetchall():
+        new = headlines.get(row["linkedin_url"])
+        if not new or row["linkedin_url"] in kept or not here(row["title"]) or here(new):
+            continue
+        at = set(re.findall(r"(?:\bat |@ ?)(\w+)", _norm(new)))
+        if at and not at & first_words:             # "at Acme" may be "Acme Foods" written short
+            con.execute("UPDATE contacts SET is_current=0 WHERE id=?", (row["id"],))

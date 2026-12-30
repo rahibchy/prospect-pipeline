@@ -126,6 +126,8 @@ def write(blocks, path):
             cell.value = pd_.short_url(value)
             cell.hyperlink = value if value.startswith("http") else "https://" + value
             cell.font = link_font
+        if cell.data_type == "f":           # web text starting with "=" must not become a live formula
+            cell.data_type = "s"
         return cell
 
     r = 2

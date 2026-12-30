@@ -25,11 +25,13 @@ def find_websites(ctx, limit=0):
         for res in results:
             d = names.domain_of(res["url"])
             label = d.split(".")[0].replace("-", "")
-            name_match = tokens and any(t in label or label in t for t in tokens if len(label) >= 3)
+            # One shared word is not enough ("Dhaka Foods" is not "dhakabank"): both must start the same way.
+            joined = norm.replace(" ", "")
+            name_match = tokens and len(label) >= 3 and (label.startswith(joined) or joined.startswith(label))
             # A partial name match ("acme" for Acme FinTech) must also look local:
             # a country domain, or the country named in the result. A full match stands on its own.
             local = d.endswith(f".{cc}") or country in f"{res['title']} {res['snippet']}".lower()
-            exact = label == norm.replace(" ", "")
+            exact = label == joined
             if names.is_company_domain(d) and name_match and (exact or local):
                 if not con.execute("SELECT 1 FROM companies WHERE domain=? AND id<>?", (d, r["id"])).fetchone():
                     con.execute("UPDATE companies SET website=?, domain=? WHERE id=?", (f"https://{d}/", d, r["id"]))
@@ -46,7 +48,8 @@ def enrich(ctx, limit=0, workers=20):
     cutoff = db.older_than(ctx.s.sources.refresh_days)
     rows = con.execute(
         "SELECT c.id, c.name, c.website FROM companies c LEFT JOIN evidence e ON e.company_id=c.id "
-        "WHERE c.excluded=0 AND c.website<>'' AND (e.checked_at IS NULL OR e.checked_at<?) ORDER BY c.id",
+        "WHERE c.excluded=0 AND c.website<>'' AND (e.checked_at IS NULL OR e.checked_at<? "
+        "OR e.site_status IN ('unreachable', 'script error')) ORDER BY c.id",        # may have been our connection
         (cutoff,)).fetchall()
     if limit:
         rows = rows[:limit]
@@ -54,37 +57,41 @@ def enrich(ctx, limit=0, workers=20):
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(web.site_evidence, r["website"]): r for r in rows}
-        for f in as_completed(futs):
-            r = futs[f]
-            try:
-                ev = f.result()
-            except Exception as e:
-                ev = {"site_status": "script error", "error": type(e).__name__}
-            ev["checked_at"] = db.now()
-            cols = list(ev)
-            con.execute(f"INSERT OR REPLACE INTO evidence (company_id, {', '.join(cols)}) "
-                        f"VALUES (?, {', '.join('?' * len(cols))})", (r["id"], *[ev[c] for c in cols]))
-            li = ev.get("linkedin_on_site", "")
-            if "linkedin.com/company/" in li:
-                con.execute("UPDATE companies SET linkedin_url=? WHERE id=? AND linkedin_url=''", (li.split("?")[0], r["id"]))
-            fb = ev.get("facebook_on_site", "")
-            if fb:
-                con.execute("UPDATE companies SET facebook_url=? WHERE id=? AND facebook_url=''", (fb, r["id"]))
-            done += 1
-            if done % 50 == 0:
-                con.commit()
-                ctx.log(f"evidence: {done}/{len(rows)}")
+        try:
+            for f in as_completed(futs):
+                r = futs[f]
+                try:
+                    ev = f.result()
+                except Exception as e:
+                    ev = {"site_status": "script error", "error": type(e).__name__}
+                ev["checked_at"] = db.now()
+                cols = list(ev)
+                con.execute(f"INSERT OR REPLACE INTO evidence (company_id, {', '.join(cols)}) "
+                            f"VALUES (?, {', '.join('?' * len(cols))})", (r["id"], *[ev[c] for c in cols]))
+                li = ev.get("linkedin_on_site", "")
+                if "linkedin.com/company/" in li:
+                    con.execute("UPDATE companies SET linkedin_url=? WHERE id=? AND linkedin_url=''", (li.split("?")[0], r["id"]))
+                fb = ev.get("facebook_on_site", "")
+                if fb:
+                    con.execute("UPDATE companies SET facebook_url=? WHERE id=? AND facebook_url=''", (fb, r["id"]))
+                done += 1
+                if done % 50 == 0:
+                    con.commit()
+                    ctx.log(f"evidence: {done}/{len(rows)}")
+        except KeyboardInterrupt:
+            ex.shutdown(wait=False, cancel_futures=True)     # otherwise every queued site is still visited
+            raise
     con.commit()
     ctx.log(f"evidence: {done} websites checked")
 
 
 # ---------------- score ----------------
-QUERY_HEAVY = re.compile(r"e-?commerce|online shop|e-?shop|delivery|courier|logistics|travel|tour|bank|fintech|"
-                         r"payment|wallet|insurance|isp|internet|broadband|telecom|hospital|health|clinic|pharmacy|"
-                         r"education|edtech|school|university|ride|booking|real estate|marketplace", re.I)
+QUERY_HEAVY = re.compile(r"e-?commerce|online shop|e-?shop|delivery|courier|logistics|travel|\btour|\bbank|fintech|"
+                         r"payment|wallet|insurance|\bisps?\b|internet|broadband|telecom|hospital|health|clinic|pharmacy|"
+                         r"education|edtech|school|university|\bride|booking|real estate|marketplace", re.I)
 CONSUMER = re.compile(r"brand|fmcg|food|beverage|drink|snack|fashion|clothing|lifestyle|cosmetic|beauty|skin|"
                       r"electronics|appliance|mobile phone|smartphone|furniture|footwear|shoe|retail|restaurant|"
-                      r"grocery|super ?shop|jewel|telecom|bank|motor|bike|paint", re.I)
+                      r"grocery|super ?shop|jewel|telecom|\bbank|motor|bike|paint", re.I)
 
 
 def score(ctx):
@@ -154,7 +161,7 @@ def find_contacts(ctx, limit=0):
     rows = con.execute(
         "SELECT c.id, c.name FROM companies c JOIN scores sc ON sc.company_id=c.id "
         "LEFT JOIN contact_runs cr ON cr.company_id=c.id "
-        "WHERE c.excluded=0 AND (cr.checked_at IS NULL OR cr.checked_at<? OR cr.status='failed') "
+        "WHERE c.excluded=0 AND (cr.checked_at IS NULL OR cr.checked_at<? OR cr.status<>'ok') "
         "AND c.id IN (SELECT company_id FROM scores JOIN companies ON companies.id=scores.company_id "
         "             WHERE companies.excluded=0 ORDER BY total DESC LIMIT ?) "
         "ORDER BY sc.total DESC", (cutoff, top)).fetchall()
@@ -162,8 +169,10 @@ def find_contacts(ctx, limit=0):
         rows = rows[:limit]
     ctx.log(f"contacts: searching for marketing people at {len(rows)} companies (top {top} by score)")
     for i, r in enumerate(rows, 1):
-        people, n, status = contacts.find_people(ctx.search, r["name"], s)
+        headlines = {}
+        people, n, status = contacts.find_people(ctx.search, r["name"], s, headlines=headlines)
         contacts.save_people(con, r["id"], people, s.contacts.per_company)
+        contacts.mark_moved(con, r["id"], r["name"], people, headlines)
         con.execute("INSERT OR REPLACE INTO contact_runs VALUES (?,?,?,?,?)",
                     (r["id"], db.now(), n, len(people), status))
         con.commit()
