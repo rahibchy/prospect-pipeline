@@ -58,9 +58,10 @@ def key(name):
     return str(name or "").strip().lower()
 
 
-def previous_list(out_dir, new_path):
+def previous_list(out_dir):
+    """The newest list, which may be today's: it is read in full before the new one replaces it."""
     files = sorted(f for f in glob.glob(os.path.join(out_dir, "Prospect_List_*.xlsx"))
-                   if os.path.abspath(f) != os.path.abspath(new_path) and not os.path.basename(f).startswith("~$"))
+                   if not os.path.basename(f).startswith("~$"))
     return files[-1] if files else None
 
 
@@ -166,7 +167,7 @@ def main():
     path = os.path.join(out_dir, f"Prospect_List_{time.strftime('%Y-%m-%d')}.xlsx")
     comps, people = pd_.load_data(s, args.top)
     comp_rows = pd_.build_rows(s, comps, people)
-    prev = previous_list(out_dir, path)
+    prev = previous_list(out_dir)
     blocks = carry_over(blocks_from_data(comp_rows), prev)
     n_rows = write(blocks, path)
     named = sum(len(b["people"]) for b in blocks)
